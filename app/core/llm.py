@@ -1,27 +1,44 @@
-"""LLM integration using Hugging Face Inference API"""
+"""LLM integration using Hugging Face Inference Client"""
+
 import os
-import requests
-from langchain import PromptTemplate
+import asyncio
 
-HF_API_URL = "https://api-inference.huggingface.co/models/HuggingFaceH4/zephyr-7b-beta"
-HF_API_TOKEN = os.getenv("HF_API_TOKEN")  # Add your token to .env
+from dotenv import load_dotenv
+from huggingface_hub import InferenceClient
+from langchain.prompts import PromptTemplate
 
+# Load environment variables
+load_dotenv()
 
+HF_API_TOKEN = os.getenv("HF_API_TOKEN")
+
+if not HF_API_TOKEN:
+    raise ValueError("HF_API_TOKEN not found in .env file")
+
+print("HF TOKEN LOADED: YES")
+
+# Create Hugging Face client
+client = InferenceClient(
+    token=HF_API_TOKEN,
+)
 def hf_generate(prompt: str) -> str:
-    headers = {"Authorization": f"Bearer {HF_API_TOKEN}"}
-    payload = {"inputs": prompt}
-    response = requests.post(HF_API_URL, headers=headers, json=payload)
-    response.raise_for_status()
-    result = response.json()
-    # The response format may vary by model; adjust as needed
-    if isinstance(result, list) and "generated_text" in result[0]:
-        return result[0]["generated_text"]
-    elif "generated_text" in result:
-        return result["generated_text"]
-    elif "data" in result and len(result["data"]) > 0:
-        return result["data"][0]["generated_text"]
-    else:
-        return str(result)
+    messages = [
+        {
+            "role": "user",
+            "content": prompt
+        }
+    ]
+
+    response = client.chat_completion(
+        messages=messages,
+        model="Qwen/Qwen2.5-7B-Instruct",
+        max_tokens=150,
+        temperature=0.1,
+    )
+
+    return response.choices[0].message.content.strip()
+
+
 
 
 class LLMManager:
@@ -29,48 +46,63 @@ class LLMManager:
 
     def __init__(self):
         self.query_prompt = PromptTemplate(
-            input_variables=["schema", "natural_language", "db_type"],
-            template="""Given the following database schema and natural language query, generate a valid {db_type} query.
+            input_variables=[
+                "schema",
+                "natural_language",
+                "db_type",
+            ],
+            template="""
+You are an expert SQL generator.
+
+Database Type:
+{db_type}
 
 Schema:
 {schema}
 
-Natural Language Query:
+Natural Language:
 {natural_language}
 
 Rules:
-1. Generate only the query, no explanations
-2. Ensure the query is syntactically correct for {db_type}
-3. Use only tables and columns that exist in the schema
-4. For MongoDB, return a valid find() or aggregate() query
+1. Return ONLY SQL.
+2. No markdown.
+3. No explanation.
+4. Use only tables from the schema.
+5. Generate valid {db_type} syntax.
 
-Generated Query:"""
+SQL:
+"""
         )
 
     async def generate_query(
         self,
         schema: str,
         natural_language: str,
-        db_type: str
+        db_type: str,
     ) -> str:
-        """
-        Generate a database query from natural language using the Hugging Face LLM.
-        """
+
         prompt = self.query_prompt.format(
             schema=schema,
             natural_language=natural_language,
-            db_type=db_type
+            db_type=db_type,
         )
-        # Hugging Face API is synchronous, so run in thread executor if needed
-        import asyncio
-        loop = asyncio.get_event_loop()
-        query = await loop.run_in_executor(None, hf_generate, prompt)
-        return query.strip()
 
-    def validate_query(self, query: str, db_type: str) -> bool:
-        # Optionally, you can implement validation using the LLM or regex
-        return True  # For now, always return True
+        loop = asyncio.get_running_loop()
+
+        sql = await loop.run_in_executor(
+            None,
+            hf_generate,
+            prompt,
+        )
+
+        return sql.strip()
+
+    def validate_query(
+        self,
+        query: str,
+        db_type: str,
+    ) -> bool:
+        return True
 
 
-# Create global instance
 llm_manager = LLMManager()

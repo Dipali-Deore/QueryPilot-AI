@@ -1,10 +1,9 @@
+from typing import Optional, List
 from pydantic_settings import BaseSettings
 from pydantic import Field, Extra
-from typing import Optional
 import os
 from pathlib import Path
 from urllib.parse import quote_plus
-
 
 class DatabaseSettings(BaseSettings):
     """Database connection settings"""
@@ -31,24 +30,46 @@ class DatabaseSettings(BaseSettings):
         case_sensitive = True
         extra = Extra.allow  # <-- Add this line
 
-
 class APISettings(BaseSettings):
     """API and LLM settings"""
-    # ANTHROPIC_API_KEY: str = Field(..., env="ANTHROPIC_API_KEY")
+
     API_HOST: str = Field("0.0.0.0", env="API_HOST")
     API_PORT: int = Field(8000, env="API_PORT")
     DEBUG: bool = Field(False, env="DEBUG")
 
+    ALLOWED_ORIGINS: List[str] = Field(
+        default=["http://localhost:3000"],
+        env="ALLOWED_ORIGINS"
+    )
+
     class Config:
         env_file = ".env"
         case_sensitive = True
-        extra = Extra.allow  # <-- Add this line
-
+        extra = Extra.allow
 
 # Create settings instances
 db_settings = DatabaseSettings()
 api_settings = APISettings()
 
+class SecuritySettings(BaseSettings):
+    """Security settings"""
+
+    API_KEY: str = Field("12345", env="API_KEY")
+    RATE_LIMIT_REQUESTS: int = Field(100, env="RATE_LIMIT_REQUESTS")
+    RATE_LIMIT_WINDOW: int = Field(60, env="RATE_LIMIT_WINDOW")
+
+    ALLOWED_ORIGINS: List[str] = Field(
+        default=["http://localhost:3000"],
+        env="ALLOWED_ORIGINS"
+    )
+
+    class Config:
+        env_file = ".env"
+        case_sensitive = True
+        extra = Extra.allow
+
+
+security_settings = SecuritySettings()
 
 def get_db_url() -> str:
     """Generate database URL based on type and settings"""

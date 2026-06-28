@@ -6,6 +6,7 @@ from sqlalchemy import create_engine, inspect, text
 from pymongo import MongoClient
 from typing import Dict, List, Any
 import logging
+import traceback
 
 from app.models.schemas import QueryRequest, QueryResponse, HealthResponse, SchemaResponse, MetricsResponse
 from app.core.llm import llm_manager
@@ -17,8 +18,8 @@ logger = logging.getLogger(__name__)
 
 # Initialize FastAPI app
 app = FastAPI(
-    title="PromptQL API",
-    description="Natural language to database query API",
+    title="QueryPilot AI",
+    description="AI-powered Natural Language Database Query Engine",
     version="1.0.0"
 )
 
@@ -42,7 +43,7 @@ def get_api_key(api_key: str = Depends(api_key_header)):
 
 
 # Initialize database connections
-postgres_engine = create_engine(get_db_url())
+db_engine = create_engine(get_db_url())
 # If you have a separate MongoDB URL, you can construct it similarly:
 # mongo_client = MongoClient(get_mongo_url())
 # Otherwise, use the values from db_settings:
@@ -55,7 +56,7 @@ async def health_check():
     """Health check endpoint"""
     try:
         # Check PostgreSQL connection
-        with postgres_engine.connect() as conn:
+        with db_engine.connect() as conn:
             conn.execute(text('SELECT 1'))
         postgres_status = "connected"
     except Exception as e:
@@ -84,14 +85,14 @@ async def health_check():
 async def get_schema(api_key: str = Depends(get_api_key)):
     """Get PostgreSQL database schema only"""
     try:
-        inspector = inspect(postgres_engine)
-        postgres_schema = {}
+        inspector = inspect(db_engine)
+        database_schema = {}
         for table_name in inspector.get_table_names():
             columns = [col['name']
                        for col in inspector.get_columns(table_name)]
-            postgres_schema[table_name] = columns
+            database_schema[table_name] = columns
 
-        return SchemaResponse(db_schema=postgres_schema)
+        return SchemaResponse(db_schema=database_schema)
     except Exception as e:
         logger.error(f"Error getting schema: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
@@ -101,11 +102,11 @@ async def get_schema(api_key: str = Depends(get_api_key)):
 async def execute_query(request: QueryRequest, api_key: str = Depends(get_api_key)):
     """Execute natural language query"""
     try:
-        if request.db_type == "postgresql":
+        if request.db_type == "sqlite":
             # Detect if the query is not SQL (very basic check, you can improve this)
             if not request.query.strip().lower().startswith(("select", "insert", "update", "delete", "with")):
                 # Get schema as a string (you may need to adjust this)
-                inspector = inspect(postgres_engine)
+                inspector = inspect(db_engine)
                 schema = ""
                 for table_name in inspector.get_table_names():
                     columns = [col['name']
@@ -115,13 +116,14 @@ async def execute_query(request: QueryRequest, api_key: str = Depends(get_api_ke
                 request.query = await llm_manager.generate_query(
                     schema=schema,
                     natural_language=request.query,
-                    db_type="PostgreSQL"
+                    db_type="SQLite"
                 )
-            with postgres_engine.connect() as conn:
-                result = conn.execute(text(request.query)).fetchall()
+            with db_engine.connect() as conn:
+                result = conn.execute(text(request.query))
+                rows = result.mappings().all()
                 return QueryResponse(
                     query=request.query,
-                    result=[dict(row) for row in result]
+                    result=rows
                 )
         elif request.db_type == "mongodb":
             # Execute MongoDB query
@@ -136,5 +138,13 @@ async def execute_query(request: QueryRequest, api_key: str = Depends(get_api_ke
             raise HTTPException(
                 status_code=400, detail="Invalid database type")
     except Exception as e:
-        logger.error(f"Error executing query: {str(e)}")
-        raise HTTPException(status_code=500, detail=str(e))
+        print("\n========== FULL ERROR ==========")
+        traceback.print_exc()
+        print("===============================\n")
+
+        logger.exception("Error executing query")
+
+        raise HTTPException(
+        status_code=500,
+        detail=repr(e)
+    )
